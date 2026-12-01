@@ -216,23 +216,20 @@ def validate_license():
         raise LicenseError(
             f"数据库时间 {db_time.isoformat()} 晚于到期时间 {expire_time.isoformat()}")
 
-    logger.info(
-        "License 有效: databaseId=%s, issue=%s, expire=%s, region=%s",
-        license_db_id, issue_time.isoformat(), expire_time.isoformat(),
-        data.get("regionCode"),
-    )
     return data
 
 
 def validate_license_or_exit(stage="startup"):
     """失败时打印日志并直接退出进程。"""
+    # 日志只保留成功/失败，不输出 databaseId、有效期、region 或异常详情。
+    label = "启动" if stage == "startup" else "定时"
     if not license_check_enabled():
-        logger.warning("License 校验已通过 LICENSE_CHECK_ENABLED=0 关闭（%s）", stage)
+        logger.warning("%s校验跳过", label)
         return None
     try:
-        return validate_license()
-    except Exception as exc:
-        logger.error("License %s 校验失败: %s", stage, exc)
+        result = validate_license()
+    except Exception:
+        logger.error("%s校验失败", label)
         for handler in logging.getLogger().handlers:
             try:
                 handler.flush()
@@ -241,6 +238,9 @@ def validate_license_or_exit(stage="startup"):
         sys.stdout.flush()
         sys.stderr.flush()
         os._exit(_exit_code())
+        return None
+    logger.info("%s校验成功", label)
+    return result
 
 
 def _parse_check_time(value):
@@ -273,8 +273,8 @@ def _daily_loop():
                     break
                 time.sleep(min(remaining, 300))
             validate_license_or_exit("daily")
-        except Exception as exc:
-            logger.error("License 每日校验线程异常: %s", exc)
+        except Exception:
+            logger.error("定时校验失败")
             sys.stdout.flush()
             sys.stderr.flush()
             os._exit(_exit_code())
@@ -291,8 +291,8 @@ def start_daily_check():
         _daily_started = True
     try:
         _parse_check_time(_env("LICENSE_CHECK_TIME", "02:00"))
-    except Exception as exc:
-        logger.error("License 每日校验配置错误: %s", exc)
+    except Exception:
+        logger.error("定时校验启动失败")
         sys.stdout.flush()
         sys.stderr.flush()
         os._exit(_exit_code())
@@ -300,4 +300,4 @@ def start_daily_check():
     thread = threading.Thread(
         target=_daily_loop, name="license-daily-check", daemon=True)
     thread.start()
-    logger.info("License 每日校验线程已启动（%s）", _env("LICENSE_CHECK_TIME", "02:00"))
+    logger.info("定时校验已启动")
